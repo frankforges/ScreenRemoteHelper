@@ -265,7 +265,7 @@ fn due() -> bool {
 /// A restart now would not take a screen away from anyone.
 fn idle() -> bool {
     let v = engine::view();
-    !v.active && !v.virtual_on && !engine::busy()
+    !v.active && !v.virtual_on && !engine::busy() && !pointers::running()
 }
 /// Finish pending work from the last update and start the timer.
 pub unsafe fn start(h: HWND) {

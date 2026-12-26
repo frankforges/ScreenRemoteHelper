@@ -299,6 +299,39 @@ pub unsafe fn arrivals() {
     a.poll();
     ARRIVALS.with(|s| s.replace(Some(a)));
 }
+/// Tells when the last client has left, for two pointers. It changes nothing itself.
+pub struct Guests {
+    path: PathBuf,
+    tail: Tail,
+    start: Instant,
+    session: Session,
+}
+impl Guests {
+    pub fn new() -> Self {
+        let path = host_path();
+        let mut tail = Tail::default();
+        let _ = tail.poll(&path);
+        let session = Session {
+            peers: connected(&path),
+            suppressed: true,
+            ..Default::default()
+        };
+        Self {
+            path,
+            tail,
+            start: Instant::now(),
+            session,
+        }
+    }
+    pub fn left(&mut self) -> bool {
+        let t = self.start.elapsed().as_secs();
+        // Parsec locks the file for moments. The next poll reads what this one missed.
+        for e in self.tail.poll(&self.path).unwrap_or_default() {
+            self.session.event(e, t);
+        }
+        self.session.decide(t, true, true) == Action::Stop
+    }
+}
 struct Watch {
     /// Screens off when a client connects.
     enabled: bool,
@@ -461,6 +494,7 @@ impl Watch {
             .decide(t, privacy::active() || !self.enabled, privacy::healthy());
         match action {
             Action::Start => {
+                pointers::stop();
                 if privacy::auto_start(h) {
                     self.session.since = self.start.elapsed().as_secs();
                     match privacy::outputs() {

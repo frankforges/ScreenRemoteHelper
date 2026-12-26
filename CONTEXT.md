@@ -13,6 +13,7 @@
 - `src/hotkeys.rs`: shortcuts, on a thread that never opens a menu or dialog, because those message loops swallow thread hotkeys. No mode starts unless F9 is registered.
 - `src/brightness.rs`: DDC/CI brightness. Originals are saved to disk before the first write and retried at the next start or restore.
 - `src/vdd.rs`: holds a virtual monitor of the Parsec adapter. A thread keeps the heartbeat, and dropping the value removes the monitor.
+- `src/pointers`: two pointers, in a second process.
 - `src/report.rs`: the report window and its upload, each on its own thread.
 
 ## Display code
@@ -44,6 +45,19 @@ A driver connection does not mean that the monitor is on the desktop. When a cli
 `src/auto.rs` has two options, one for each end of a session. It acts only on new lines of Parsec's host log, and reads the last 4 MB once to know who is already connected. Peer IDs stay in memory. Overlapping peers are tracked separately, and a five-second grace period covers quick reconnects. Missing logs or FPS alone never cause a restore. Auto on connection never takes over a manual session. Auto on disconnection does end one, because that is what the user turned on.
 
 Two capture losses within 45 seconds, after the first 12, cause one attempt per session to cover the remaining outputs. "Stable" needs three positive FPS reports, one within the last 12 seconds.
+
+## Two pointers
+
+`src/pointers` runs as a second process of the same file (`--two-pointers <pid>`), so a failure cannot take the display code with it. It ends with the first process, and the engine thread starts, watches and stops it. `rules.rs` decides without calling Windows and holds most tests. `mod.rs` has the hooks. `arrow.rs` draws the second pointer.
+
+- Injected input is the remote person, hardware input the local one. Windows has one real pointer, so the other one is a drawn window. Events are never sent from inside a hook.
+- Local input always takes the real pointer. Remote moves take it after one second of local rest. Remote scrolling is posted to the window under that pointer.
+- Typing goes to an inactive window as `WM_CHAR` if its class is known to accept that. Otherwise people take turns.
+- Two-finger touchpad scrolling makes no wheel events, and Windows scrolls under the real pointer. Raw input tells that a finger is there. Its contents are not read.
+- A window can become active long after the click that opened it, so its owner is decided before each key (`rules::whose`).
+- Parsec sends movement steps instead of positions while it hides its own pointer. The drawn one is streamed then.
+- The app's shortcuts are recognised in the hook and never wait for a turn.
+- The input thread never writes to the log. Another thread writes totals every five minutes, problems after 30 seconds, and a report asks for the latest ones.
 
 ## Reports
 

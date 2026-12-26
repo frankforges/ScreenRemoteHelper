@@ -32,10 +32,11 @@ pub enum Cmd {
     ToggleVirtual,
     MakeMain,
     ToggleAutoEnd,
+    TogglePointers,
     Quit,
 }
 impl Cmd {
-    const ALL: [Cmd; 14] = [
+    const ALL: [Cmd; 15] = [
         Cmd::ScreensOff,
         Cmd::Curtain,
         Cmd::Black,
@@ -49,6 +50,7 @@ impl Cmd {
         Cmd::ToggleVirtual,
         Cmd::MakeMain,
         Cmd::ToggleAutoEnd,
+        Cmd::TogglePointers,
         Cmd::Quit,
     ];
     fn from(v: usize) -> Option<Self> {
@@ -108,6 +110,10 @@ pub fn post(cmd: Cmd) {
         )
     };
 }
+/// From the second process, which has none of the state here.
+pub fn post_from_outside(cmd: Cmd) {
+    unsafe { PostMessageW(FindWindowW(CLASS, null()), COMMAND, cmd as usize, 0) };
+}
 /// Make Parsec show this screen, or the Windows main one.
 pub fn show_on(key: Option<privacy::Key>) {
     *CHOICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
@@ -139,6 +145,13 @@ unsafe fn run(h: HWND, cmd: Cmd) {
         // Cleared before the work, so a later press still queues its own restore.
         ABORT.store(false, Ordering::SeqCst);
     }
+    // With the screens off, nobody can use the PC locally.
+    if matches!(
+        cmd,
+        Cmd::ScreensOff | Cmd::Curtain | Cmd::Black | Cmd::Virtual | Cmd::VirtualTest | Cmd::Quit
+    ) {
+        pointers::stop();
+    }
     match cmd {
         Cmd::ScreensOff => privacy::screens_off(h),
         Cmd::Curtain => privacy::curtain(h),
@@ -149,6 +162,7 @@ unsafe fn run(h: HWND, cmd: Cmd) {
         Cmd::Restore => privacy::stop(h),
         Cmd::ToggleAuto => auto::toggle(h),
         Cmd::ToggleAutoEnd => auto::toggle_end(),
+        Cmd::TogglePointers => pointers::toggle(),
         Cmd::ApplyMode => privacy::apply_mode(),
         Cmd::ShowOn => {
             let key = CHOICE.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -182,6 +196,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
         WM_TIMER if a == auto::TIMER => {
             auto::poll(h);
             auto::arrivals();
+            pointers::poll();
             privacy::watch_virtual();
         }
         WM_TIMER => privacy::tick(h, a),

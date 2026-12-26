@@ -8,6 +8,7 @@ A small Windows tray tool for PCs you control with [Parsec](https://parsec.app).
 - **Virtual monitor:** add an extra one next to your real screens, whenever you want.
 - **Resolution and refresh rate:** from HD to 4K, in 16:9 and 16:10, 30 to 144 Hz.
 - **Automatic, if you want it:** turn the screens off when a Parsec client connects and restore them when it leaves.
+- **Two pointers, experimental:** someone at the PC and someone on Parsec work at the same time, each with their own pointer.
 - One portable file. No installer, no service, no administrator rights for normal use.
 
 This is an independent project. It is not affiliated with or endorsed by Parsec or Unity.
@@ -25,6 +26,7 @@ This is an independent project. It is not affiliated with or endorsed by Parsec 
 | Ctrl+Alt+Shift+F8 | Screens off |
 | Ctrl+Alt+Shift+F9 | Restore screens |
 | Ctrl+Alt+Shift+F10 | Keep the layout during the 60-second test |
+| Ctrl+Alt+Shift+F12 | Turn Two pointers off |
 
 If the screens do not come back, press **Win+P** on the PC itself. Left-click does nothing on purpose, so a misclick cannot interrupt your work.
 
@@ -74,7 +76,19 @@ Both are under **Advanced** and apply at once, with one short stream reset. The 
   - Parsec forgets the choice when Windows restarts. The app remembers it and applies it again when it starts, or when that screen comes back.
 - **Auto on Parsec connection** turns the screens off when the next client connects. It is off by default and reads Parsec's local log. A session that is already open is left alone. If you restore early, it stays out of the way until that session ends.
 - **Auto on Parsec disconnection** restores the screens and turns the app's virtual monitor off, five seconds after the last client leaves. It also counts for a session that is already open, and for screens you turned off yourself. Until you choose, it follows the connection option, so turning that one on also restores at the end. Without it, nothing changes when a client leaves.
+- **Two pointers** lets the person at the PC and the one on Parsec work at the same time. See below.
 - The last line shows the driver version, or a link to Parsec's instructions if it is missing.
+
+### Two pointers (experimental)
+
+Each person gets a pointer and a window to type in. Turn on the virtual monitor, pick it under **Screen shown in Parsec**, and then turn on **Two pointers**. It is off by default, needs at least two screens, and turns off when the last Parsec client leaves, when you use Screens off, or with Ctrl+Alt+Shift+F12.
+
+- The mouse, touchpad and keyboard of the PC come first. A local click ends whatever Parsec is dragging.
+- Windows really has one pointer and one active window. In many programs both people can type at once. In others they take turns, and the windows flicker. A few letters can be lost if Windows refuses to change windows.
+- A program opened with the mouse that appears on Parsec's screen counts as the Parsec user's until you click in it.
+- It cannot control programs that run as administrator.
+- It does not separate the two people. Both use the same Windows account, files and clipboard.
+- Any software that imitates a mouse or keyboard counts as the Parsec user.
 
 **Updates**, in the main menu, reads this repository's releases on GitHub. **Check now** looks once. **Check every day** and **Install updates automatically** are off by default. A new version must match the checksum of its release and start correctly before it replaces the file, and the app then restarts. It never updates by itself while the screens are off or the virtual monitor is on. The checksum catches damaged downloads. The file is not signed, so trust rests on this GitHub account.
 
@@ -87,6 +101,7 @@ The app sends nothing by itself. There is no telemetry, and update checks are of
 **Report a problem** opens a window that shows everything a report contains. It is sent only when you press **Send**, and you do not need a GitHub account.
 
 - It contains your comment, the app and Windows versions, graphics and screen models, the app's settings, and the last 400 lines of the app's own log.
+- If you used Two pointers, the log has its totals, such as clicks, turns and lost keys, and the technical type of the text fields that needed turns. That type can hint at which program it was. The log never has what you typed or window titles.
 - It goes to the maintainer's private database and is deleted after 90 days. It is never published.
 - Your Windows user name, PC name and email addresses are removed.
 - Your IP address is not stored. A keyed hash of it, which changes daily, limits how many reports one sender can make.

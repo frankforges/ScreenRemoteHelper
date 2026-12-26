@@ -7,6 +7,7 @@ mod capture;
 mod engine;
 mod hotkeys;
 mod modes;
+mod pointers;
 mod privacy;
 mod report;
 mod settings;
@@ -104,6 +105,9 @@ enum Notice {
     VirtualOff,
     VirtualBack,
     VirtualGone,
+    PointersOn,
+    PointersOff,
+    PointersFailed,
 }
 fn notify(n: Notice) {
     unsafe { PostMessageW(WINDOW.load(Ordering::SeqCst) as HWND, NOTICE, n as usize, 0) };
@@ -144,6 +148,15 @@ unsafe fn show_notice(h: HWND, code: usize) {
         (
             Notice::VirtualGone,
             "The virtual monitor is off. Another program or Windows settings turned it off twice.",
+        ),
+        (
+            Notice::PointersOn,
+            "Two pointers is on. Ctrl+Alt+Shift+F12 turns it off.",
+        ),
+        (Notice::PointersOff, "Two pointers is off."),
+        (
+            Notice::PointersFailed,
+            "Two pointers stopped or could not start. Use Report a problem to send the log.",
         ),
     ] {
         if code == notice as usize {
@@ -336,6 +349,17 @@ unsafe fn parsec_menu(
         }
     }
     AppendMenuW(m, MF_POPUP, list as usize, w!("Screen shown in Parsec"));
+    let pointers = pointers::running();
+    let (state, text) = if pointers {
+        (MF_CHECKED, w!("Two pointers\tCtrl+Alt+Shift+F12"))
+    } else if v.active || engine::busy() {
+        (MF_GRAYED, w!("Two pointers (restore screens first)"))
+    } else if screens.len() < 2 {
+        (MF_GRAYED, w!("Two pointers (needs a second screen)"))
+    } else {
+        (MF_STRING, w!("Two pointers"))
+    };
+    AppendMenuW(m, state, 26, text);
     AppendMenuW(
         m,
         checked(v.auto_enabled),
@@ -522,6 +546,7 @@ unsafe fn menu(h: HWND) {
         17 => open_driver_page(),
         18 => post(Cmd::ToggleVirtual),
         25 => post(Cmd::ToggleAutoEnd),
+        26 => post(Cmd::TogglePointers),
         5 => {
             DestroyWindow(h);
         }
@@ -607,12 +632,22 @@ fn main() {
             }
         }
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        record(concat!(
-            "ScreenRemoteHelper ",
-            env!("CARGO_PKG_VERSION"),
-            " startup"
-        ));
+        if arg(1).as_deref() != Some(pointers::ARG) {
+            record(concat!(
+                "ScreenRemoteHelper ",
+                env!("CARGO_PKG_VERSION"),
+                " startup"
+            ));
+        }
         std::panic::set_hook(Box::new(|info| record(&format!("Panic: {info}"))));
+        if arg(1).as_deref() == Some(pointers::ARG) {
+            let owner = arg(2).and_then(|p| p.parse().ok());
+            std::process::exit(if owner.is_some_and(|p| pointers::run(p)) {
+                0
+            } else {
+                5
+            });
+        }
         if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--test-driver")) {
             std::process::exit(if local() && privacy::test_driver() {
                 0

@@ -39,6 +39,13 @@ Stay next to the PC. Note the layout, the main screen and the external brightnes
 9. **Start with Windows.** Sign out and in, and look for the tray icon.
 10. **Report a problem.** Check that no user or PC name appears. Send one and compare what arrives with the window.
 
+11. **Two pointers.** Over Parsec, with the virtual monitor on and shown in Parsec. The other person stays at the PC.
+    - Move, click and scroll at the same time, also with a touchpad. A local click ends a Parsec drag.
+    - Type in Notepad at the PC while Parsec opens Notepad from the taskbar. The letters stay in the first one.
+    - Press Ctrl+Alt+Shift+F9 and F12 from both sides. Use Screens off: Two pointers turns off first.
+    - Disconnect: it turns off after about five seconds. End its process: the app says so and logs it.
+    - Open **Report a problem** while it is on: the log ends with its current totals and contains no typed text.
+
 Repeat on a laptop alone, a desktop with one and several monitors, mixed scaling and a dock.
 
 In the log, separate the expected stream reset at each switch from resets during work. The app cannot see the client's picture, so look at both ends.

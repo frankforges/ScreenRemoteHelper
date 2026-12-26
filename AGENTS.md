@@ -16,6 +16,7 @@ Read README.md, CONTEXT.md and TESTING.md before editing.
 - Nothing leaves the PC unless the user presses Send in **Report a problem**, and the window must show everything that is sent. The one exception is the update check, off by default, which only downloads from this repository's GitHub releases.
 - Updates depend on the release files `ScreenRemoteHelper.exe` and `SHA256SUMS.txt`, on `vX.Y.Z` tags, and on `--probe` and `--after`. Do not rename or remove them.
 - Treat Parsec's log as a hint. Do not infer a disconnect from an FPS gap, and do not copy raw Parsec events into our log.
+- Two pointers sees every key and click. Never log or save typed text, window titles or program names (window classes are fine), and keep it off until the user turns it on.
 - Do not promise privacy, uninterrupted video or general hardware support.
 
 ## Workflow

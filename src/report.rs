@@ -169,6 +169,7 @@ fn last_lines(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\r\n")
 }
 unsafe fn gather() -> Report {
+    pointers::write_totals();
     let v = engine::view();
     let get = |n| version_value(n).unwrap_or_else(|| "?".into());
     let screens: Vec<String> = privacy::screens()
@@ -190,11 +191,12 @@ unsafe fn gather() -> Report {
         graphics: clean(&graphics()),
         screens: clean(&screens.join(", ")),
         settings: format!(
-            "{}, auto {}, dimming {}, virtual monitor {}, now {}",
+            "{}, auto {}, dimming {}, virtual monitor {}, two pointers {}, now {}",
             modes::preference().text(),
             if v.auto_enabled { "on" } else { "off" },
             if settings::dimming() { "on" } else { "off" },
             if v.virtual_on { "on" } else { "off" },
+            if pointers::running() { "on" } else { "off" },
             if v.active { v.mode } else { "idle" }
         ),
         log: clean(&log),
