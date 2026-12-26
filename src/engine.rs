@@ -11,7 +11,9 @@ const RECHECK: u32 = WM_APP + 9;
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ABORT: AtomicBool = AtomicBool::new(false);
-static CHOICE: Mutex<Option<privacy::Key>> = Mutex::new(None);
+/// Outer: a choice is waiting. Inner: the screen, or none for the main one.
+static CHOICE: Mutex<Option<Option<privacy::Key>>> = Mutex::new(None);
+static MAIN: Mutex<Option<privacy::Key>> = Mutex::new(None);
 static VIEW: Mutex<View> = Mutex::new(View::new());
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,10 +30,11 @@ pub enum Cmd {
     ApplyMode,
     ShowOn,
     ToggleVirtual,
+    MakeMain,
     Quit,
 }
 impl Cmd {
-    const ALL: [Cmd; 12] = [
+    const ALL: [Cmd; 13] = [
         Cmd::ScreensOff,
         Cmd::Curtain,
         Cmd::Black,
@@ -43,6 +46,7 @@ impl Cmd {
         Cmd::ApplyMode,
         Cmd::ShowOn,
         Cmd::ToggleVirtual,
+        Cmd::MakeMain,
         Cmd::Quit,
     ];
     fn from(v: usize) -> Option<Self> {
@@ -100,10 +104,15 @@ pub fn post(cmd: Cmd) {
         )
     };
 }
-/// Make this screen the main one, which is the one Parsec shows by default.
-pub fn show_on(key: privacy::Key) {
+/// Make Parsec show this screen, or the Windows main one.
+pub fn show_on(key: Option<privacy::Key>) {
     *CHOICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
     post(Cmd::ShowOn);
+}
+/// Move the Windows main screen and its taskbar here.
+pub fn make_main(key: privacy::Key) {
+    *MAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+    post(Cmd::MakeMain);
 }
 pub unsafe fn recheck_later(h: HWND) {
     PostMessageW(h, RECHECK, 0, 0);
@@ -137,13 +146,26 @@ unsafe fn run(h: HWND, cmd: Cmd) {
         Cmd::ApplyMode => privacy::apply_mode(),
         Cmd::ShowOn => {
             let key = CHOICE.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(key) = key {
-                privacy::show_on(key)
+            if let Some(key) = key.filter(|_| !privacy::active()) {
+                capture::choose(key)
             }
         }
-        Cmd::ToggleVirtual => privacy::toggle_virtual(),
+        Cmd::ToggleVirtual => {
+            privacy::toggle_virtual();
+            if !privacy::active() {
+                capture::back();
+                capture::recall(true);
+            }
+        }
+        Cmd::MakeMain => {
+            let key = MAIN.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(key) = key {
+                privacy::make_main(key)
+            }
+        }
         Cmd::Quit => {
             privacy::finish(h);
+            capture::back();
             brightness::flush();
             DestroyWindow(h);
         }
@@ -162,6 +184,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
         }
         WM_DESTROY => PostQuitMessage(0),
         _ => return DefWindowProcW(h, msg, a, b),
+    }
+    // Messages also arrive in the middle of a layout change, which is too early.
+    if !privacy::active() && !busy() {
+        capture::back();
+        if msg == WM_DISPLAYCHANGE {
+            capture::recall(false);
+        }
     }
     publish();
     0
@@ -202,6 +231,7 @@ pub fn start() -> Option<std::thread::JoinHandle<()>> {
         auto::install(h);
         publish();
         let _ = tx.send(());
+        capture::recall(true);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);

@@ -29,7 +29,11 @@
 
 The saved choice is applied when a session starts or the user changes it, never to fight a change Parsec makes during a session.
 
-Choosing the screen Parsec shows moves the Windows main screen. Parsec's own setting has an undocumented format and needs a restart, and this project does not modify Parsec files.
+`src/capture.rs` picks the screen Parsec streams. Parsec shows the main screen unless `host_output` in its `config.json` names another one, as `<adapter LUID low><high>-<djb2 of "[n] monitor description">` with the 1-based DXGI output index. This format is undocumented and was checked against Parsec 150-105c. A running Parsec ignores edits, but its interface process (a `parsecd` started by the host's `parsecd`) sends the settings to the host when it starts, and the host restarts it if it closes. So the app writes the value and closes only that process. The IDs depend on the layout, so the app reads the choice before changing it and calculates the ID again afterwards. The lasting choice is the monitor's device path in `parsec-screen`. An earlier version moved the Windows main screen to steer Parsec. Now that is a separate choice under Advanced, never a side effect.
+
+## Updates
+
+`src/update.rs` lists the GitHub releases, takes the highest `vX.Y.Z` (pre-releases included, because every 0.x is one), checks the SHA-256, runs the new file with `--probe`, renames the running file to `.old.exe` and starts the new one with `--after <pid>`, which waits for this process to end. The old file is deleted at the next start.
 
 ## Auto
 

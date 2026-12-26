@@ -306,11 +306,15 @@ pub unsafe fn curtain(h: HWND) {
 /// The adaptive route shared by the manual command and Parsec automation.
 unsafe fn adaptive(h: HWND) -> bool {
     engine::set_busy(true);
+    capture::remember();
     if vdd::version().is_none() {
         record("Parsec virtual display driver not available");
     }
     let ok = Layout::read()
         .is_some_and(|old| vdd::version().is_some() && compat::begin(h, old, Policy::Adaptive));
+    if ok {
+        capture::follow_main();
+    }
     engine::set_busy(false);
     if ok {
         return true;
@@ -362,7 +366,11 @@ pub unsafe fn advanced(h: HWND, policy: Policy, trial: bool) {
     }
     record(&format!("Advanced mode {policy:?}, test={trial}"));
     engine::set_busy(true);
+    capture::remember();
     let ok = compat::begin(h, old, policy);
+    if ok {
+        capture::follow_main();
+    }
     engine::set_busy(false);
     if !ok {
         if !engine::aborted() {
@@ -381,6 +389,7 @@ pub unsafe fn apply_mode() {
     if active() {
         compat::apply_mode();
     } else {
+        capture::remember();
         extra::apply_mode();
     }
     engine::set_busy(false);
@@ -396,6 +405,7 @@ pub unsafe fn toggle_virtual() {
         return;
     }
     engine::set_busy(true);
+    capture::remember();
     if extra::present() {
         extra::off();
     } else if !local() {
@@ -409,16 +419,44 @@ pub unsafe fn toggle_virtual() {
     }
     engine::set_busy(false);
 }
+/// Makes a screen the Windows main one, only when the user asks for exactly that.
+/// The change is not saved to the Windows settings.
+pub unsafe fn make_main(key: Key) {
+    if active() || !local() {
+        return;
+    }
+    engine::set_busy(true);
+    capture::remember();
+    let moved = Layout::read().and_then(|l| compat::with_main(&l, key));
+    let ok = moved.is_some_and(|l| {
+        l.apply(SDC_VALIDATE) && l.apply(SDC_APPLY) && {
+            pause(300);
+            screens().iter().any(|s| s.main && s.key == key)
+        }
+    });
+    engine::set_busy(false);
+    record(&format!("Main screen changed={ok}"));
+    if !ok {
+        notify(Notice::Failed);
+    }
+}
 /// Leave nothing behind when the app exits.
 pub unsafe fn finish(h: HWND) {
     compat::set_keep(false);
+    capture::remember();
     stop(h);
+    engine::set_busy(true);
     extra::off();
+    engine::set_busy(false);
 }
 pub struct Screen {
     pub name: String,
     pub main: bool,
     pub key: Key,
+    /// Windows device name, like \\.\DISPLAY1.
+    pub device: String,
+    /// Stays the same after a restart of Windows, unlike the key.
+    pub path: String,
 }
 pub unsafe fn screens() -> Vec<Screen> {
     let Some(l) = Layout::read() else {
@@ -434,43 +472,40 @@ pub unsafe fn screens() -> Vec<Screen> {
             t.header.adapterId = p.targetInfo.adapterId;
             t.header.id = p.targetInfo.id;
             let mut name = String::new();
+            let mut path = String::new();
             if DisplayConfigGetDeviceInfo(&mut t.header) == 0 {
                 let raw = &t.monitorFriendlyDeviceName;
                 let end = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
                 name = String::from_utf16_lossy(&raw[..end]);
+                let raw = &t.monitorDevicePath;
+                let end = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+                path = String::from_utf16_lossy(&raw[..end]);
             }
             if Layout::panel(p) {
                 name = "Built-in screen".into();
             } else if parsec(p) {
                 name = "Virtual monitor".into();
+                path = "virtual".into();
             } else if name.trim().is_empty() {
                 name = "Monitor".into();
             }
+            let mut d = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            d.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            d.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as _;
+            d.header.adapterId = p.sourceInfo.adapterId;
+            d.header.id = p.sourceInfo.id;
+            DisplayConfigGetDeviceInfo(&mut d.header);
+            let raw = &d.viewGdiDeviceName;
+            let end = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
             Some(Screen {
+                path,
+                device: String::from_utf16_lossy(&raw[..end]),
                 name: format!("{name} ({} \u{d7} {})", s.width, s.height),
                 main: s.position.x == 0 && s.position.y == 0,
                 key: compat::key(p),
             })
         })
         .collect()
-}
-/// Parsec shows the Windows main screen unless the client picked another one, so
-/// this moves the main screen. The change is not saved to the Windows settings.
-pub unsafe fn show_on(key: Key) {
-    if active() || !local() {
-        return;
-    }
-    let moved = Layout::read().and_then(|l| compat::with_main(&l, key));
-    let ok = moved.is_some_and(|l| {
-        l.apply(SDC_VALIDATE) && l.apply(SDC_APPLY) && {
-            pause(300);
-            screens().iter().any(|s| s.main && s.key == key)
-        }
-    });
-    record(&format!("Main screen for Parsec changed={ok}"));
-    if !ok {
-        notify(Notice::Failed);
-    }
 }
 pub unsafe fn keep(h: HWND) {
     if !active() || confirmed() {
@@ -543,11 +578,11 @@ mod tests {
             let list = screens();
             let main = list.iter().find(|s| s.main).unwrap().key;
             let other = list.iter().find(|s| !s.main).expect("needs two screens");
-            println!("moving to {}", other.name);
-            show_on(other.key);
+            make_main(other.key);
             let moved = screens().iter().any(|s| s.main && s.key == other.key);
             pause(1500);
-            show_on(main);
+            make_main(main);
+            capture::back();
             if !before.matches_active() {
                 before.restore();
             }

@@ -3,12 +3,14 @@
 #![windows_subsystem = "windows"]
 mod auto;
 mod brightness;
+mod capture;
 mod engine;
 mod hotkeys;
 mod modes;
 mod privacy;
 mod report;
 mod settings;
+mod update;
 mod vdd;
 use std::{io::Write, path::PathBuf, sync::Mutex};
 static LOG: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -96,6 +98,8 @@ enum Notice {
     DriverNeeded,
     ModeAdded,
     ModeNotAdded,
+    ParsecRestart,
+    ParsecScreen,
 }
 fn notify(n: Notice) {
     unsafe { PostMessageW(WINDOW.load(Ordering::SeqCst) as HWND, NOTICE, n as usize, 0) };
@@ -124,6 +128,14 @@ unsafe fn show_notice(h: HWND, code: usize) {
         if MessageBoxW(h, driver, NAME, MB_YESNO | MB_ICONINFORMATION) == IDYES {
             open_driver_page();
         }
+        return;
+    }
+    if code == Notice::ParsecRestart as usize {
+        MessageBoxW(h, w!("The choice was saved, but this Parsec installation applies it only after you restart Parsec. If Parsec is closed, it applies the next time it starts."), NAME, MB_ICONINFORMATION);
+        return;
+    }
+    if code == Notice::ParsecScreen as usize {
+        MessageBoxW(h, w!("Could not change the screen that Parsec shows. Check that Parsec is installed and running on this PC."), NAME, MB_ICONWARNING);
         return;
     }
     if code == Notice::ModeAdded as usize {
@@ -192,6 +204,7 @@ fn checked(on: bool) -> u32 {
 const SIZE: i32 = 100;
 const RATE: i32 = 200;
 const SCREEN: i32 = 300;
+const MAIN: i32 = 400;
 fn sizes() -> impl Iterator<Item = &'static (&'static str, u32, u32)> {
     modes::WIDE.iter().chain(&modes::TALL)
 }
@@ -240,16 +253,8 @@ unsafe fn rate_menu(now: modes::Mode) -> HMENU {
     }
     m
 }
-unsafe fn parsec_menu(v: &engine::View, screens: &[privacy::Screen]) -> HMENU {
-    let m = CreatePopupMenu();
-    AppendMenuW(
-        m,
-        checked(v.auto_enabled),
-        13,
-        w!("Auto on Parsec connection"),
-    );
-    AppendMenuW(m, MF_GRAYED, 0, wide(v.auto_status).as_ptr());
-    AppendMenuW(m, MF_SEPARATOR, 0, null());
+/// Moves the taskbar and the main screen, so it never happens as a side effect.
+unsafe fn main_screen_menu(v: &engine::View, screens: &[privacy::Screen]) -> HMENU {
     let list = CreatePopupMenu();
     if engine::busy() || v.active {
         AppendMenuW(list, MF_GRAYED, 0, w!("Restore screens first"));
@@ -258,18 +263,49 @@ unsafe fn parsec_menu(v: &engine::View, screens: &[privacy::Screen]) -> HMENU {
             AppendMenuW(
                 list,
                 checked(s.main),
-                (SCREEN + i as i32) as usize,
-                // An ampersand would become a shortcut underline.
+                (MAIN + i as i32) as usize,
                 wide(&s.name.replace('&', "&&")).as_ptr(),
             );
         }
     }
+    list
+}
+unsafe fn parsec_menu(
+    v: &engine::View,
+    screens: &[privacy::Screen],
+    now: Option<privacy::Key>,
+) -> HMENU {
+    let m = CreatePopupMenu();
+    let list = CreatePopupMenu();
+    if engine::busy() || v.active {
+        AppendMenuW(
+            list,
+            MF_GRAYED,
+            0,
+            w!("Virtual monitor while the screens are off"),
+        );
+    } else {
+        let names = std::iter::once("Automatic (Windows main screen)".to_string())
+            // An ampersand would become a shortcut underline.
+            .chain(screens.iter().map(|s| s.name.replace('&', "&&")));
+        for (i, name) in names.enumerate() {
+            let on = i.checked_sub(1).map(|n| screens[n].key) == now;
+            AppendMenuW(
+                list,
+                checked(on),
+                (SCREEN + i as i32) as usize,
+                wide(&name).as_ptr(),
+            );
+        }
+    }
+    AppendMenuW(m, MF_POPUP, list as usize, w!("Screen shown in Parsec"));
     AppendMenuW(
         m,
-        MF_POPUP,
-        list as usize,
-        w!("Screen shown in Parsec (main screen)"),
+        checked(v.auto_enabled),
+        13,
+        w!("Auto on Parsec connection"),
     );
+    AppendMenuW(m, MF_GRAYED, 0, wide(v.auto_status).as_ptr());
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     match vdd::version() {
         Some(n) => AppendMenuW(
@@ -321,11 +357,11 @@ unsafe fn menu(h: HWND) {
         AppendMenuW(m, MF_STRING, 14, w!("Screens off\tCtrl+Alt+Shift+F8"));
     }
     AppendMenuW(m, MF_SEPARATOR, 0, null());
-    let screens = privacy::screens();
+    let (screens, shown) = capture::choices();
     AppendMenuW(
         m,
         MF_POPUP,
-        parsec_menu(&v, &screens) as usize,
+        parsec_menu(&v, &screens, shown) as usize,
         w!("Parsec"),
     );
     AppendMenuW(m, checked(startup), 15, w!("Start with Windows"));
@@ -357,6 +393,12 @@ unsafe fn menu(h: HWND) {
         rate_menu(mode) as usize,
         w!("Virtual monitor refresh rate"),
     );
+    AppendMenuW(
+        sub,
+        MF_POPUP,
+        main_screen_menu(&v, &screens) as usize,
+        w!("Windows main screen"),
+    );
     AppendMenuW(sub, MF_SEPARATOR, 0, null());
     let modes = if v.active || engine::busy() {
         MF_GRAYED
@@ -371,6 +413,12 @@ unsafe fn menu(h: HWND) {
     AppendMenuW(sub, checked(dimming), 16, w!("Dim black external monitors"));
     AppendMenuW(m, MF_POPUP, sub as usize, w!("Advanced"));
     AppendMenuW(m, MF_SEPARATOR, 0, null());
+    AppendMenuW(
+        m,
+        MF_POPUP,
+        update::menu() as usize,
+        wide(&update::title()).as_ptr(),
+    );
     AppendMenuW(m, MF_STRING, 19, w!("Report a problem..."));
     AppendMenuW(m, MF_STRING, 11, w!("Open diagnostic log"));
     AppendMenuW(m, MF_STRING, 5, w!("Exit and restore"));
@@ -425,11 +473,21 @@ unsafe fn menu(h: HWND) {
         5 => {
             DestroyWindow(h);
         }
-        a if a >= SCREEN => {
-            if let Some(s) = screens.get((a - SCREEN) as usize) {
+        21..=24 => update::command(h, a),
+        a if a >= MAIN => {
+            if let Some(s) = screens.get((a - MAIN) as usize) {
                 if !s.main {
-                    engine::show_on(s.key);
+                    engine::make_main(s.key);
                 }
+            }
+        }
+        a if a >= SCREEN => {
+            let key = match a - SCREEN {
+                0 => None,
+                n => screens.get(n as usize - 1).map(|s| s.key),
+            };
+            if key != shown {
+                engine::show_on(key);
             }
         }
         a if a >= RATE => {
@@ -462,6 +520,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
             }
         }
         NOTICE => show_notice(h, a),
+        update::MESSAGE => update::finished(h),
+        WM_TIMER if a == update::TIMER => update::tick(),
         WM_TIMER if a == RETRY_ICON => {
             if tray(h, NIM_ADD) {
                 KillTimer(h, RETRY_ICON);
@@ -484,6 +544,16 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
 fn main() {
     unsafe {
         use windows_sys::Win32::UI::HiDpi::*;
+        let arg = |n| std::env::args().nth(n);
+        // An update asks the new file whether it runs on this PC. It touches nothing.
+        if arg(1).as_deref() == Some("--probe") {
+            return;
+        }
+        if arg(1).as_deref() == Some("--after") {
+            if let Some(pid) = arg(2).and_then(|p| p.parse().ok()) {
+                update::wait_for(pid);
+            }
+        }
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         record(concat!(
             "ScreenRemoteHelper ",
@@ -563,6 +633,7 @@ fn main() {
         };
         // After the engine, so a shortcut always has somewhere to go.
         hotkeys::start();
+        update::start(h);
         if icon {
             record("Tray ready");
         } else {
@@ -585,5 +656,6 @@ fn main() {
         engine::post(engine::Cmd::Quit);
         let _ = engine.join();
         record("Tray closed");
+        update::relaunch();
     }
 }

@@ -32,7 +32,9 @@ pub(super) unsafe fn physical(l: &Layout) -> Layout {
     if out.paths.iter().any(at_origin) {
         return out;
     }
-    match out.paths.first().map(compat::key) {
+    // The main screen was virtual. A built-in panel is the natural one to go back to.
+    let next = out.paths.iter().find(|p| Layout::panel(p));
+    match next.or(out.paths.first()).map(compat::key) {
         Some(k) => compat::with_main(&out, k).unwrap_or(out),
         None => out,
     }
@@ -145,6 +147,15 @@ mod tests {
             let x: Vec<i32> = p.signature().iter().map(|s| s.3).collect();
             assert_eq!(x, vec![0, 1920]);
             assert!(contains(&p, &p) && !contains(&p, &l));
+            // With a built-in panel, that one becomes the main screen.
+            l.paths[1].targetInfo.outputTechnology = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL;
+            let mut s: Vec<_> = physical(&l)
+                .signature()
+                .iter()
+                .map(|s| (s.2, s.3))
+                .collect();
+            s.sort();
+            assert_eq!(s, vec![(0, -1920), (1, 0)]);
         }
     }
 }

@@ -15,13 +15,14 @@ These are ignored by default. Set `$env:RUSTFLAGS='-C target-feature=+crt-static
 | --- | --- |
 | `real_host_records -- --ignored --nocapture` | Counts events in the local Parsec log. Fails without earlier sessions. |
 | `startup_entry -- --ignored` | Adds and removes the Run entry. Refuses if one exists. |
-| `live_main_screen -- --ignored --nocapture` | Moves the main screen for two seconds. Needs two screens. |
 | `live_upload -- --ignored --nocapture` | Sends a made-up report to the real service. For the maintainer. |
 | `live_foreign_monitor -- --ignored` | Adds a virtual monitor for 25 seconds, like another app would. |
 
 `ScreenRemoteHelper.exe --check` and `--test-driver` must exit with 0 when no other copy is running.
 
 ## Live checklist
+
+`live_choice_round_trip -- --ignored --nocapture` switches the screen Parsec shows and back. It needs two screens and Parsec running. `live_main_screen -- --ignored` moves the main screen for two seconds. `live_download -- --ignored --nocapture` downloads and verifies the newest release.
 
 Stay next to the PC. Note the layout, the main screen and the external brightness first.
 

@@ -251,7 +251,7 @@ fn receipt(text: &str) -> Option<String> {
     let id = rest.split_once('"')?.0;
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.into())
 }
-struct Handle(*mut core::ffi::c_void);
+pub struct Handle(pub *mut core::ffi::c_void);
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {

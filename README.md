@@ -61,17 +61,23 @@ Both are under **Advanced** and apply at once, with one short stream reset. The 
 - 90 and 120 Hz are not built into the driver. ScreenRemoteHelper can add them, which needs administrator permission once per size and rate. The driver has room for five, and existing entries are never replaced.
 - The stream is never smoother than Parsec's own FPS limit.
 
+**Windows main screen**, also under Advanced, moves the taskbar and the main screen to the monitor you pick. Adding the virtual monitor never does that. Only Screens off makes it the main screen, until you restore.
+
 ## Parsec menu
 
+- **Screen shown in Parsec** picks the screen Parsec streams. The Windows main screen stays the same. The app saves the choice in Parsec's settings and restarts only Parsec's window and tray part, so connected clients stay connected and the picture changes after a few seconds. If you are also using this PC to control another one through Parsec, that window closes.
+  - Screens off always shows the virtual monitor, and Restore brings your choice back.
+  - Parsec forgets the choice when Windows restarts. The app remembers it and applies it again when it starts, or when that screen comes back.
 - **Auto on Parsec connection** is off by default. It reads Parsec's local log, waits for the next connection, and restores five seconds after the last client leaves. A session that is already open is left alone. If you restore early, it stays out of the way until that session ends.
-- **Screen shown in Parsec** makes the chosen monitor the Windows main screen, which is the one Parsec shows by default. The taskbar moves with it.
 - The last line shows the driver version, or a link to Parsec's instructions if it is missing.
+
+**Updates**, in the main menu, reads this repository's releases on GitHub. **Check now** looks once. **Check every day** and **Install updates automatically** are off by default. A new version must match the checksum of its release and start correctly before it replaces the file, and the app then restarts. It never updates by itself while the screens are off or the virtual monitor is on. The checksum catches damaged downloads. The file is not signed, so trust rests on this GitHub account.
 
 **Start with Windows**, in the main menu, runs this copy of the file after you sign in. Turn it off and on again if you move the file.
 
 ## Privacy
 
-The app sends nothing by itself. There is no telemetry and no update check.
+The app sends nothing by itself. There is no telemetry, and update checks are off until you turn them on.
 
 **Report a problem** opens a window that shows everything a report contains. It is sent only when you press **Send**, and you do not need a GitHub account.
 
