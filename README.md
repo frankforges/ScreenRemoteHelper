@@ -69,7 +69,7 @@ Both are under **Advanced** and apply at once, with one short stream reset. The 
 
 ## Parsec menu
 
-- **Screen shown in Parsec** picks the screen Parsec streams. The Windows main screen stays the same. The app saves the choice in Parsec's settings and restarts only Parsec's window and tray part, so connected clients stay connected and the picture changes after a few seconds. If you are also using this PC to control another one through Parsec, that window closes. Parsec starts every new connection on the main screen, so while a screen is chosen the app watches Parsec's local log and switches to your screen about ten seconds after you connect.
+- **Screen shown in Parsec** picks the screen Parsec streams. The Windows main screen stays the same. The app saves the choice in Parsec's settings and restarts only Parsec's window and tray part, so connected clients stay connected and the picture changes after a few seconds. If you are also using this PC to control another one through Parsec, that window closes. Parsec starts every new connection on the main screen, so while a screen is chosen the app watches Parsec's local log and switches to your screen several seconds after you connect.
   - Screens off always shows the virtual monitor, and Restore brings your choice back.
   - Parsec forgets the choice when Windows restarts. The app remembers it and applies it again when it starts, or when that screen comes back.
 - **Auto on Parsec connection** turns the screens off when the next client connects. It is off by default and reads Parsec's local log. A session that is already open is left alone. If you restore early, it stays out of the way until that session ends.

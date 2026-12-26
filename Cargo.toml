@@ -1,6 +1,6 @@
 [package]
 name = "ScreenRemoteHelper"
-version = "0.9.3"
+version = "0.9.4"
 description = "Tray tool that turns a Windows host's screens off while you control it with Parsec"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/frankforges/ScreenRemoteHelper"

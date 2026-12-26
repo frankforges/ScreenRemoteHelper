@@ -17,6 +17,10 @@ enum Event {
     LastHint,
     Reset,
     Frames,
+    /// The host opened a screen, which it does whenever its screen setting changes.
+    Capture,
+    /// The first picture of a stream is ready.
+    Picture,
 }
 fn parse(line: &str) -> Option<Event> {
     let (prefix, msg) = line.trim_end().split_once("] ")?;
@@ -42,6 +46,13 @@ fn parse(line: &str) -> Option<Event> {
         }
         if msg == "Virtual tablet removed due to client disconnect" {
             return Some(Event::LastHint);
+        }
+    }
+    if prefix.starts_with("[D ") {
+        match msg.split_once('=').map(|(k, _)| k.trim_end()) {
+            Some("dxgi") => return Some(Event::Capture),
+            Some("encode_y") => return Some(Event::Picture),
+            _ => (),
         }
     }
     if prefix.starts_with("[D ") && msg.starts_with('[') {
@@ -203,11 +214,13 @@ impl Session {
         Action::Quiet
     }
 }
-/// Seconds from a connection to clearing Parsec's screen: the stream must be running.
-const STREAM_START: u64 = 2;
-/// Seconds until the host has surely noticed a change. It takes two to four, and a
-/// second change before that is lost.
+/// Parsec's log says when to go on. These are the longest waits, in seconds, in case
+/// its lines change: for the first picture, and for the host to notice a change.
+const STREAM_START: u64 = 4;
 const NOTICED: u64 = 5;
+/// The host takes over two seconds to notice, so an earlier line is about something
+/// else. A second change sent before that is lost.
+const TOO_SOON: std::time::Duration = std::time::Duration::from_millis(1500);
 fn after(seconds: u64) -> Option<Instant> {
     Some(Instant::now() + std::time::Duration::from_secs(seconds))
 }
@@ -218,8 +231,8 @@ struct Arrivals {
     tail: Tail,
     peers: HashSet<String>,
     due: Option<Instant>,
-    /// The screen to send once the cleared setting was noticed.
-    cleared: Option<String>,
+    /// The screen to send once the cleared setting was noticed, and when it was cleared.
+    cleared: Option<(String, Instant)>,
 }
 impl Arrivals {
     /// True when a stream starts: the first client, or one whose goodbye was not logged.
@@ -237,21 +250,24 @@ impl Arrivals {
             _ => false,
         }
     }
+    /// Whether this line means that the current wait is over.
+    fn ready(&self, e: &Event, now: Instant) -> bool {
+        self.due.is_some()
+            && match &self.cleared {
+                None => *e == Event::Picture,
+                Some((_, at)) => *e == Event::Capture && now >= *at + TOO_SOON,
+            }
+    }
     unsafe fn poll(&mut self) {
         if self.tail.created.is_none() {
             self.path = host_path();
             self.peers = connected(&self.path);
         }
-        let Ok(events) = self.tail.poll(&self.path) else {
-            let id = self.cleared.take();
-            *self = Self::default();
-            if let Some(id) = id {
-                capture::send(&id);
-            }
-            return;
-        };
-        for e in events {
-            if self.event(e) {
+        // Parsec locks the file for moments. The next poll reads what this one missed.
+        for e in self.tail.poll(&self.path).unwrap_or_default() {
+            if self.ready(&e, Instant::now()) {
+                self.due = after(0);
+            } else if self.event(e) {
                 self.due = after(STREAM_START);
             }
         }
@@ -264,11 +280,11 @@ impl Arrivals {
             // Screens off already makes Parsec follow the main screen.
             if privacy::active() {
                 self.due = self.cleared.as_ref().and_then(|_| after(NOTICED));
-            } else if let Some(id) = self.cleared.take() {
+            } else if let Some((id, _)) = self.cleared.take() {
                 capture::send(&id);
-            } else {
-                self.cleared = capture::clear();
-                self.due = self.cleared.as_ref().and_then(|_| after(NOTICED));
+            } else if let Some(id) = capture::clear() {
+                self.cleared = Some((id, Instant::now()));
+                self.due = after(NOTICED);
             }
         }
     }
@@ -633,6 +649,20 @@ mod tests {
         assert!(a.event(peer("1")), "the goodbye was not logged");
     }
     #[test]
+    fn waits_for_the_lines_parsec_writes() {
+        let line = |s: &str| parse(&format!("[D 2026-12-26 01:39:02] {s}")).unwrap();
+        let (capture, picture) = (line("dxgi          = 1.5"), line("encode_y      = 2000"));
+        let now = Instant::now();
+        let mut a = Arrivals::default();
+        assert!(!a.ready(&picture, now), "nobody just connected");
+        a.due = after(STREAM_START);
+        assert!(!a.ready(&capture, now) && a.ready(&picture, now));
+        a.cleared = Some((String::new(), now));
+        assert!(!a.ready(&capture, now), "left over from the connection");
+        assert!(!a.ready(&picture, now + TOO_SOON));
+        assert!(a.ready(&capture, now + TOO_SOON));
+    }
+    #[test]
     fn finds_clients_that_are_already_connected() {
         let line = |what: &str| format!("[I 2026-12-26 00:00:00] Example User#{what}.\n");
         let log = [
@@ -688,6 +718,7 @@ mod tests {
         let mut totals = [0usize; 5];
         for e in String::from_utf8_lossy(&bytes).lines().filter_map(parse) {
             totals[match e {
+                Event::Capture | Event::Picture => continue,
                 Event::Join(_) => 0,
                 Event::Leave(_) => 1,
                 Event::Reset => 2,
