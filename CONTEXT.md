@@ -35,9 +35,13 @@ The saved choice is applied when a session starts or the user changes it, never 
 
 `src/update.rs` lists the GitHub releases, takes the highest `vX.Y.Z` (pre-releases included, because every 0.x is one), checks the SHA-256, runs the new file with `--probe`, renames the running file to `.old.exe` and starts the new one with `--after <pid>`, which waits for this process to end. The old file is deleted at the next start.
 
+## Virtual monitor state
+
+A driver connection does not mean that the monitor is on the desktop. When a client leaves, the monitor can drop out of the Windows layout while the driver still holds it, most likely because Parsec puts an older layout back. So the menu reads the desktop, and `extra::watch` checks two seconds after a display change and puts the monitor back once per 30 seconds. Parsec moves to another screen meanwhile and only reads `host_output` when its interface starts, so `capture::again` restarts the interface afterwards. That is not enough for the next session: every new connection starts on the main screen, and the host only acts when the value it receives changes. So while a screen is chosen, `auto::arrivals` reads the host log. Two seconds after the first client joins it clears the setting, and five seconds later it sends the screen. The host needs two to four seconds to notice a change, and loses a second one sent before that. Something, most likely Parsec adapting to the client, can also give the monitor a temporary size that Windows never saves. `extra::keep_size` sets the tray size again, up to three times a minute.
+
 ## Auto
 
-`src/auto.rs` reads only new lines of Parsec's host log. Peer IDs stay in memory. Overlapping peers are tracked separately, and a five-second grace period covers quick reconnects. Missing logs or FPS alone never cause a restore. Auto never takes over a manual session.
+`src/auto.rs` has two options, one for each end of a session. It acts only on new lines of Parsec's host log, and reads the last 4 MB once to know who is already connected. Peer IDs stay in memory. Overlapping peers are tracked separately, and a five-second grace period covers quick reconnects. Missing logs or FPS alone never cause a restore. Auto on connection never takes over a manual session. Auto on disconnection does end one, because that is what the user turned on.
 
 Two capture losses within 45 seconds, after the first 12, cause one attempt per session to cover the remaining outputs. "Stable" needs three positive FPS reports, one within the last 12 seconds.
 

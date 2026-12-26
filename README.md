@@ -48,7 +48,11 @@ Started by hand, it stays on until you restore, even if Parsec disconnects. Whil
 
 ## Virtual monitor beside your screens
 
-**Advanced > Virtual monitor beside my screens** adds one to the right of your real screens, which stay on. Click again to remove it. Exiting the app removes it too.
+**Advanced > Virtual monitor: on/off** shows whether one is on the desktop right now. Click it to add one to the right of your real screens, which stay on, or to remove it. Windows shows a short notification when it changes. Exiting the app removes it too.
+
+It stays on when a Parsec client leaves, unless you turn on **Auto on Parsec disconnection**. Parsec can put back an older display layout at that moment, without the virtual monitor. The app then puts the monitor back where it was. If something turns it off again within 30 seconds, the app leaves it off and tells you.
+
+The resolution you pick in the tray wins: if Parsec adapts the monitor to the device you connect from, the app sets your size again. To change the size, use the tray and not Windows settings.
 
 Screens off uses a virtual monitor that is already there, and Restore leaves it in place. The same goes for one that Parsec added. ScreenRemoteHelper never removes a monitor it did not create. While the screens are off, the option becomes **Keep virtual monitor after restoring**.
 
@@ -65,10 +69,11 @@ Both are under **Advanced** and apply at once, with one short stream reset. The 
 
 ## Parsec menu
 
-- **Screen shown in Parsec** picks the screen Parsec streams. The Windows main screen stays the same. The app saves the choice in Parsec's settings and restarts only Parsec's window and tray part, so connected clients stay connected and the picture changes after a few seconds. If you are also using this PC to control another one through Parsec, that window closes.
+- **Screen shown in Parsec** picks the screen Parsec streams. The Windows main screen stays the same. The app saves the choice in Parsec's settings and restarts only Parsec's window and tray part, so connected clients stay connected and the picture changes after a few seconds. If you are also using this PC to control another one through Parsec, that window closes. Parsec starts every new connection on the main screen, so while a screen is chosen the app watches Parsec's local log and switches to your screen about ten seconds after you connect.
   - Screens off always shows the virtual monitor, and Restore brings your choice back.
   - Parsec forgets the choice when Windows restarts. The app remembers it and applies it again when it starts, or when that screen comes back.
-- **Auto on Parsec connection** is off by default. It reads Parsec's local log, waits for the next connection, and restores five seconds after the last client leaves. A session that is already open is left alone. If you restore early, it stays out of the way until that session ends.
+- **Auto on Parsec connection** turns the screens off when the next client connects. It is off by default and reads Parsec's local log. A session that is already open is left alone. If you restore early, it stays out of the way until that session ends.
+- **Auto on Parsec disconnection** restores the screens and turns the app's virtual monitor off, five seconds after the last client leaves. It also counts for a session that is already open, and for screens you turned off yourself. Until you choose, it follows the connection option, so turning that one on also restores at the end. Without it, nothing changes when a client leaves.
 - The last line shows the driver version, or a link to Parsec's instructions if it is missing.
 
 **Updates**, in the main menu, reads this repository's releases on GitHub. **Check now** looks once. **Check every day** and **Install updates automatically** are off by default. A new version must match the checksum of its release and start correctly before it replaces the file, and the app then restarts. It never updates by itself while the screens are off or the virtual monitor is on. The checksum catches damaged downloads. The file is not signed, so trust rests on this GitHub account.

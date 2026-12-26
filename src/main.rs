@@ -100,6 +100,10 @@ enum Notice {
     ModeNotAdded,
     ParsecRestart,
     ParsecScreen,
+    VirtualOn,
+    VirtualOff,
+    VirtualBack,
+    VirtualGone,
 }
 fn notify(n: Notice) {
     unsafe { PostMessageW(WINDOW.load(Ordering::SeqCst) as HWND, NOTICE, n as usize, 0) };
@@ -129,6 +133,22 @@ unsafe fn show_notice(h: HWND, code: usize) {
             open_driver_page();
         }
         return;
+    }
+    for (notice, text) in [
+        (Notice::VirtualOn, "The virtual monitor is on."),
+        (Notice::VirtualOff, "The virtual monitor is off."),
+        (
+            Notice::VirtualBack,
+            "Another program turned the virtual monitor off. It is on again.",
+        ),
+        (
+            Notice::VirtualGone,
+            "The virtual monitor is off. Another program or Windows settings turned it off twice.",
+        ),
+    ] {
+        if code == notice as usize {
+            return balloon(h, text);
+        }
     }
     if code == Notice::ParsecRestart as usize {
         MessageBoxW(h, w!("The choice was saved, but this Parsec installation applies it only after you restart Parsec. If Parsec is closed, it applies the next time it starts."), NAME, MB_ICONINFORMATION);
@@ -178,6 +198,23 @@ unsafe fn tray(h: HWND, cmd: u32) -> bool {
     let tip = wide("ScreenRemoteHelper • Right-click for display controls");
     n.szTip[..tip.len()].copy_from_slice(&tip);
     !n.hIcon.is_null() && Shell_NotifyIconW(cmd, &n) != 0
+}
+/// A Windows notification. It never takes the keyboard from anyone.
+unsafe fn balloon(h: HWND, text: &str) {
+    let mut n = NOTIFYICONDATAW::default();
+    n.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    n.hWnd = h;
+    n.uID = 1;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+    for (to, text) in [
+        (&mut n.szInfo[..], text),
+        (&mut n.szInfoTitle[..], "ScreenRemoteHelper"),
+    ] {
+        let text = wide(text);
+        to[..text.len()].copy_from_slice(&text);
+    }
+    Shell_NotifyIconW(NIM_MODIFY, &n);
 }
 fn opens_menu(event: u32) -> bool {
     event == WM_RBUTTONUP
@@ -303,7 +340,13 @@ unsafe fn parsec_menu(
         m,
         checked(v.auto_enabled),
         13,
-        w!("Auto on Parsec connection"),
+        w!("Auto on Parsec connection (screens off)"),
+    );
+    AppendMenuW(
+        m,
+        checked(v.auto_end),
+        25,
+        w!("Auto on Parsec disconnection (restore, virtual monitor off)"),
     );
     AppendMenuW(m, MF_GRAYED, 0, wide(v.auto_status).as_ptr());
     AppendMenuW(m, MF_SEPARATOR, 0, null());
@@ -367,19 +410,27 @@ unsafe fn menu(h: HWND) {
     AppendMenuW(m, checked(startup), 15, w!("Start with Windows"));
     let sub = CreatePopupMenu();
     let mode = modes::preference();
+    // From the desktop itself, so it is right even if another program changed it.
+    let shown_virtual = screens.iter().find(|s| s.path == "virtual");
+    let virtual_text = match shown_virtual {
+        _ if v.active => "Keep virtual monitor after restoring".into(),
+        _ if engine::busy() => "Virtual monitor: changing...".into(),
+        Some(s) => s.name.replacen("Virtual monitor", "Virtual monitor: on", 1),
+        None => "Virtual monitor: off".to_string(),
+    };
     AppendMenuW(
         sub,
         if engine::busy() {
             MF_GRAYED
         } else {
-            checked(v.virtual_on)
+            checked(if v.active {
+                v.virtual_on
+            } else {
+                shown_virtual.is_some()
+            })
         },
         18,
-        if v.active {
-            w!("Keep virtual monitor after restoring")
-        } else {
-            w!("Virtual monitor beside my screens")
-        },
+        wide(&virtual_text).as_ptr(),
     );
     AppendMenuW(
         sub,
@@ -470,6 +521,7 @@ unsafe fn menu(h: HWND) {
         19 => report::open(),
         17 => open_driver_page(),
         18 => post(Cmd::ToggleVirtual),
+        25 => post(Cmd::ToggleAutoEnd),
         5 => {
             DestroyWindow(h);
         }

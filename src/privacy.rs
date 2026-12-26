@@ -394,6 +394,29 @@ pub unsafe fn apply_mode() {
     }
     engine::set_busy(false);
 }
+/// Called twice a second. Cheap unless the desktop changed.
+pub unsafe fn watch_virtual() {
+    if active() || engine::busy() || !local() {
+        return;
+    }
+    engine::set_busy(true);
+    extra::watch();
+    engine::set_busy(false);
+}
+/// Restore everything after the last Parsec client left, if the user wants that.
+pub unsafe fn end_of_session(h: HWND) {
+    if active() {
+        stop(h);
+    }
+    if extra::present() {
+        engine::set_busy(true);
+        capture::remember();
+        extra::off();
+        engine::set_busy(false);
+        capture::back();
+        notify(Notice::VirtualOff);
+    }
+}
 /// Whether the user's own virtual monitor is on, or will be after a restore.
 pub fn virtual_on() -> bool {
     compat::keeps().unwrap_or_else(extra::present)
@@ -406,16 +429,22 @@ pub unsafe fn toggle_virtual() {
     }
     engine::set_busy(true);
     capture::remember();
-    if extra::present() {
+    if extra::attached() {
         extra::off();
+        notify(Notice::VirtualOff);
     } else if !local() {
         record("Not the console session");
     } else if vdd::version().is_none() {
         notify(Notice::DriverNeeded);
     } else if Layout::read().is_some_and(|l| l.paths.iter().any(|p| parsec(p))) {
         notify(Notice::VirtualInUse);
-    } else if !extra::on() {
-        notify(Notice::Failed);
+    } else {
+        notify(if extra::on() {
+            capture::again();
+            Notice::VirtualOn
+        } else {
+            Notice::Failed
+        });
     }
     engine::set_busy(false);
 }
@@ -529,6 +558,7 @@ pub fn status() -> &'static str {
 }
 pub unsafe fn changed(h: HWND) {
     extra::prune();
+    extra::look_soon();
     resize_cover();
     if STATE.with(|s| matches!(*s.borrow(), Some(Active::Compat(_)))) {
         engine::recheck_later(h);
@@ -570,6 +600,32 @@ pub unsafe fn test_driver() -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "gives a virtual monitor a temporary size, like Parsec does for a client"]
+    fn live_resize() {
+        unsafe {
+            let l = Layout::read().unwrap();
+            let other = compat::offered(&l)
+                .into_iter()
+                .find(|m| m.w == 1920 && m.h == 1080 && !compat::showing(&l, *m))
+                .expect("1920x1080 offered");
+            let mut now = Layout::read().unwrap();
+            let p = now.paths.iter().find(|p| parsec(p)).copied().unwrap();
+            let at = p.sourceInfo.Anonymous.modeInfoIdx as usize;
+            now.modes[at].Anonymous.sourceMode.width = other.w;
+            now.modes[at].Anonymous.sourceMode.height = other.h;
+            assert!(now.apply(SDC_APPLY | SDC_ALLOW_CHANGES));
+        }
+    }
+    #[test]
+    #[ignore = "takes a virtual monitor off the desktop, like Parsec does when a client leaves"]
+    fn live_detach() {
+        unsafe {
+            let l = Layout::read().unwrap();
+            assert!(l.paths.iter().any(|p| parsec(p)), "turn it on first");
+            assert!(extra::physical(&l).apply(SDC_APPLY));
+        }
+    }
     #[test]
     #[ignore = "moves the real main screen for a moment and puts it back"]
     fn live_main_screen_round_trip() {

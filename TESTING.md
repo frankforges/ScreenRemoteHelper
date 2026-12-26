@@ -29,9 +29,11 @@ Stay next to the PC. Note the layout, the main screen and the external brightnes
 1. **Screens off, then Restore.** Panel off, external monitors black and dimmer. Layout and brightness return exactly.
 2. **Shortcut early.** Press Ctrl+Alt+Shift+F9 within a second of Screens off, and once with the tray menu open.
 3. **Virtual monitor.** Add it, change its resolution, run Screens off and Restore: it stays. Remove it: the first layout returns.
+   With it on, run `live_detach -- --ignored`: it comes back in about two seconds. Run it again within 30 seconds: it stays off, and the menu says so.
 4. **Another app's virtual monitor.** Run `live_foreign_monitor`, use Screens off and Restore meanwhile, and repeat with Screens off still active when it ends.
 5. **New rate.** Pick 90 or 120 Hz, once accepting and once declining the permission prompt.
-6. **Auto over Parsec.** Turn it on, connect, work for 90 seconds, disconnect. Repeat with a quick reconnect.
+6. **Auto over Parsec.** Turn it on, connect, work for 90 seconds, disconnect. Repeat with a quick reconnect. Try each Auto option alone, and check that nothing changes at the disconnect when both are off.
+   With both off and a non-main screen chosen in the Parsec menu, disconnect and reconnect: the chosen screen appears within about 15 seconds.
 7. **No driver.** Screens off shows the curtain and explains why.
 8. **Crash.** End the process while the screens are off, start it again, and check that the brightness returns.
 9. **Start with Windows.** Sign out and in, and look for the tray icon.

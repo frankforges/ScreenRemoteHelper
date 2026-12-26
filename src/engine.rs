@@ -31,10 +31,11 @@ pub enum Cmd {
     ShowOn,
     ToggleVirtual,
     MakeMain,
+    ToggleAutoEnd,
     Quit,
 }
 impl Cmd {
-    const ALL: [Cmd; 13] = [
+    const ALL: [Cmd; 14] = [
         Cmd::ScreensOff,
         Cmd::Curtain,
         Cmd::Black,
@@ -47,6 +48,7 @@ impl Cmd {
         Cmd::ShowOn,
         Cmd::ToggleVirtual,
         Cmd::MakeMain,
+        Cmd::ToggleAutoEnd,
         Cmd::Quit,
     ];
     fn from(v: usize) -> Option<Self> {
@@ -61,6 +63,7 @@ pub struct View {
     pub virtual_on: bool,
     pub mode: &'static str,
     pub auto_enabled: bool,
+    pub auto_end: bool,
     pub auto_owned: bool,
     pub auto_status: &'static str,
 }
@@ -72,6 +75,7 @@ impl View {
             virtual_on: false,
             mode: "",
             auto_enabled: false,
+            auto_end: false,
             auto_owned: false,
             auto_status: "",
         }
@@ -118,13 +122,14 @@ pub unsafe fn recheck_later(h: HWND) {
     PostMessageW(h, RECHECK, 0, 0);
 }
 fn publish() {
-    let (auto_enabled, auto_owned, auto_status) = auto::label();
+    let (auto_enabled, auto_end, auto_owned, auto_status) = auto::label();
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = View {
         active: privacy::active(),
         confirmed: privacy::confirmed(),
         virtual_on: privacy::virtual_on(),
         mode: privacy::status(),
         auto_enabled,
+        auto_end,
         auto_owned,
         auto_status,
     };
@@ -143,6 +148,7 @@ unsafe fn run(h: HWND, cmd: Cmd) {
         Cmd::Keep => privacy::keep(h),
         Cmd::Restore => privacy::stop(h),
         Cmd::ToggleAuto => auto::toggle(h),
+        Cmd::ToggleAutoEnd => auto::toggle_end(),
         Cmd::ApplyMode => privacy::apply_mode(),
         Cmd::ShowOn => {
             let key = CHOICE.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -173,7 +179,11 @@ unsafe fn run(h: HWND, cmd: Cmd) {
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     match msg {
-        WM_TIMER if a == auto::TIMER => auto::poll(h),
+        WM_TIMER if a == auto::TIMER => {
+            auto::poll(h);
+            auto::arrivals();
+            privacy::watch_virtual();
+        }
         WM_TIMER => privacy::tick(h, a),
         WM_DISPLAYCHANGE => privacy::changed(h),
         RECHECK => privacy::recheck(h),

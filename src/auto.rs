@@ -162,9 +162,8 @@ impl Session {
             self.hint = None;
         }
         if self.deadline.is_some_and(|d| t >= d) {
-            let owned = self.owned;
             *self = Self::default();
-            return if owned { Action::Stop } else { Action::Quiet };
+            return Action::Stop;
         }
         if self.peers.is_empty() || self.suppressed {
             return Action::Quiet;
@@ -204,8 +203,91 @@ impl Session {
         Action::Quiet
     }
 }
+/// Seconds from a connection to clearing Parsec's screen: the stream must be running.
+const STREAM_START: u64 = 2;
+/// Seconds until the host has surely noticed a change. It takes two to four, and a
+/// second change before that is lost.
+const NOTICED: u64 = 5;
+fn after(seconds: u64) -> Option<Instant> {
+    Some(Instant::now() + std::time::Duration::from_secs(seconds))
+}
+/// Notices new connections while a Parsec screen is chosen, with or without Auto.
+#[derive(Default)]
+struct Arrivals {
+    path: PathBuf,
+    tail: Tail,
+    peers: HashSet<String>,
+    due: Option<Instant>,
+    /// The screen to send once the cleared setting was noticed.
+    cleared: Option<String>,
+}
+impl Arrivals {
+    /// True when a stream starts: the first client, or one whose goodbye was not logged.
+    /// Another guest must not interrupt a stream that is already running.
+    fn event(&mut self, e: Event) -> bool {
+        match e {
+            Event::Join(id) => {
+                let first = self.peers.is_empty();
+                !self.peers.insert(id) || first
+            }
+            Event::Leave(id) => {
+                self.peers.remove(&id);
+                false
+            }
+            _ => false,
+        }
+    }
+    unsafe fn poll(&mut self) {
+        if self.tail.created.is_none() {
+            self.path = host_path();
+            self.peers = connected(&self.path);
+        }
+        let Ok(events) = self.tail.poll(&self.path) else {
+            let id = self.cleared.take();
+            *self = Self::default();
+            if let Some(id) = id {
+                capture::send(&id);
+            }
+            return;
+        };
+        for e in events {
+            if self.event(e) {
+                self.due = after(STREAM_START);
+            }
+        }
+        // A cleared setting is always filled in again, even if the client left.
+        if self.peers.is_empty() && self.cleared.is_none() {
+            self.due = None;
+        }
+        if self.due.is_some_and(|d| Instant::now() >= d) && !engine::busy() {
+            self.due = None;
+            // Screens off already makes Parsec follow the main screen.
+            if privacy::active() {
+                self.due = self.cleared.as_ref().and_then(|_| after(NOTICED));
+            } else if let Some(id) = self.cleared.take() {
+                capture::send(&id);
+            } else {
+                self.cleared = capture::clear();
+                self.due = self.cleared.as_ref().and_then(|_| after(NOTICED));
+            }
+        }
+    }
+}
+thread_local! {static ARRIVALS:RefCell<Option<Arrivals>>=const{RefCell::new(None)};}
+pub unsafe fn arrivals() {
+    if !capture::chosen() {
+        ARRIVALS.with(|a| a.replace(None));
+        return;
+    }
+    let mut a = ARRIVALS.with(|a| a.take()).unwrap_or_default();
+    a.poll();
+    ARRIVALS.with(|s| s.replace(Some(a)));
+}
 struct Watch {
+    /// Screens off when a client connects.
     enabled: bool,
+    /// Restore when the last client leaves.
+    end: bool,
     tail: Tail,
     path: PathBuf,
     start: Instant,
@@ -233,6 +315,34 @@ fn fps_limit(config: &str) -> Option<u32> {
         .collect();
     digits.parse().ok().filter(|v| *v > 0)
 }
+/// Clients connected right now, from the end of the log.
+fn connected(p: &std::path::Path) -> HashSet<String> {
+    let read = || {
+        let mut f = std::fs::File::open(p)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(4 << 20)))?;
+        let mut bytes = vec![];
+        f.read_to_end(&mut bytes)?;
+        std::io::Result::Ok(bytes)
+    };
+    peers(&String::from_utf8_lossy(&read().unwrap_or_default()))
+}
+fn peers(log: &str) -> HashSet<String> {
+    let mut now = HashSet::new();
+    for line in log.lines() {
+        match parse(line) {
+            Some(Event::Join(id)) => {
+                now.insert(id);
+            }
+            Some(Event::Leave(id)) => {
+                now.remove(&id);
+            }
+            _ if line.contains("===== Parsec: Started") => now.clear(),
+            _ => (),
+        }
+    }
+    now
+}
 fn host_path() -> PathBuf {
     let mut options = vec![];
     for dir in ["ProgramData", "APPDATA"] {
@@ -254,8 +364,10 @@ impl Watch {
         }
     }
     fn new() -> Self {
+        let enabled = settings::read(&settings::path(settings::AUTO), false);
         let mut w = Self {
-            enabled: settings::read(&settings::path(settings::AUTO), false),
+            enabled,
+            end: settings::read(&settings::path(settings::AUTO_END), enabled),
             path: PathBuf::new(),
             tail: Tail::default(),
             start: Instant::now(),
@@ -263,12 +375,17 @@ impl Watch {
             status: "",
             available: false,
         };
-        if w.enabled {
+        if w.enabled || w.end {
             w.path = host_path();
             w.available = w.tail.poll(&w.path).is_ok();
+            // An open session keeps its screens as they are, but its end counts.
+            w.session.peers = connected(&w.path);
+            w.session.suppressed = !w.session.peers.is_empty();
         }
-        w.say(if !w.enabled {
+        w.say(if !w.enabled && !w.end {
             "Auto off"
+        } else if w.available && !w.enabled {
+            "Waiting for the last client to leave"
         } else if w.available {
             "Auto armed • next connection"
         } else {
@@ -277,7 +394,7 @@ impl Watch {
         w
     }
     unsafe fn poll(&mut self, h: HWND) {
-        if !self.enabled {
+        if !self.enabled && !self.end {
             return;
         }
         let t = self.start.elapsed().as_secs();
@@ -325,7 +442,7 @@ impl Watch {
         let before = self.session.deadline.is_some();
         let action = self
             .session
-            .decide(t, privacy::active(), privacy::healthy());
+            .decide(t, privacy::active() || !self.enabled, privacy::healthy());
         match action {
             Action::Start => {
                 if privacy::auto_start(h) {
@@ -348,8 +465,12 @@ impl Watch {
                 }
             }
             Action::Stop => {
-                privacy::stop(h);
-                self.say("Restored • waiting for next connection")
+                if self.end {
+                    privacy::end_of_session(h);
+                    self.say("Restored • waiting for next connection")
+                } else {
+                    self.say("Disconnected • nothing changed")
+                }
             }
             Action::Adapt => {
                 if privacy::expand() {
@@ -364,7 +485,7 @@ impl Watch {
                 if before && self.session.deadline.is_none() {
                     self.say("Auto armed • next connection")
                 }
-                if self.session.deadline.is_some() {
+                if self.end && self.session.deadline.is_some() {
                     self.say("Disconnected • restoring after grace period")
                 }
                 if self.session.owned && self.session.deadline.is_none() && !privacy::healthy() {
@@ -400,14 +521,32 @@ pub unsafe fn poll(h: HWND) {
     w.poll(h);
     WATCH.with(|s| s.replace(Some(w)));
 }
-/// Opted in, currently holding the screens off, and the latest status text.
-pub fn label() -> (bool, bool, &'static str) {
+/// Both options, whether Auto turned the screens off, and the latest status text.
+pub fn label() -> (bool, bool, bool, &'static str) {
     WATCH.with(|s| {
         s.borrow()
             .as_ref()
-            .map(|w| (w.enabled, w.session.owned, w.status))
-            .unwrap_or((false, false, "Monitor unavailable"))
+            .map(|w| (w.enabled, w.end, w.session.owned, w.status))
+            .unwrap_or((false, false, false, "Monitor unavailable"))
     })
+}
+pub fn toggle_end() {
+    let Some(mut w) = WATCH.with(|s| s.take()) else {
+        return;
+    };
+    let end = !w.end;
+    if settings::save(&settings::path(settings::AUTO_END), end).is_err() {
+        notify(Notice::AutoNotSaved);
+        record("Cannot save automation preference");
+    } else {
+        record(&format!("Auto on Parsec disconnection={end}"));
+        if w.enabled {
+            w.end = end;
+        } else {
+            w = Watch::new();
+        }
+    }
+    WATCH.with(|s| s.replace(Some(w)));
 }
 pub unsafe fn toggle(h: HWND) {
     let Some(w) = WATCH.with(|s| s.take()) else {
@@ -479,7 +618,33 @@ mod tests {
         s.event(peer("1"), 0);
         assert_eq!(s.decide(0, true, true), Action::Quiet);
         s.event(Event::Leave("1".into()), 1);
-        assert_eq!(s.decide(12, true, true), Action::Quiet)
+        assert_eq!(s.decide(5, true, true), Action::Quiet);
+        // The end of the session is reported. What happens then is a separate option.
+        assert_eq!(s.decide(6, true, true), Action::Stop)
+    }
+    #[test]
+    fn sends_the_screen_once_per_stream() {
+        let mut a = Arrivals::default();
+        assert!(a.event(peer("1")));
+        assert!(!a.event(peer("2")));
+        assert!(!a.event(Event::Leave("1".into())));
+        assert!(!a.event(Event::Leave("2".into())));
+        assert!(a.event(peer("1")));
+        assert!(a.event(peer("1")), "the goodbye was not logged");
+    }
+    #[test]
+    fn finds_clients_that_are_already_connected() {
+        let line = |what: &str| format!("[I 2026-12-26 00:00:00] Example User#{what}.\n");
+        let log = [
+            line("1 connected"),
+            "[F 2026-12-26 00:00:00] ===== Parsec: Started =====\n".into(),
+            line("2 connected"),
+            line("3 connected"),
+            line("2 disconnected"),
+        ]
+        .concat();
+        assert_eq!(peers(&log), HashSet::from(["3".to_string()]));
+        assert!(peers("").is_empty());
     }
     #[test]
     fn validate_after_resets() {

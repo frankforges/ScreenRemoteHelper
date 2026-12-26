@@ -4,6 +4,8 @@ use super::*;
 use std::path::Path;
 use windows_sys::Win32::System::Registry::*;
 pub const AUTO: &str = "auto-parsec";
+/// Follows AUTO until the user chooses.
+pub const AUTO_END: &str = "auto-parsec-end";
 pub const DIM: &str = "dim-external";
 pub const MODE: &str = "virtual-mode";
 const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");

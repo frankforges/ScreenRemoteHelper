@@ -2,8 +2,17 @@
 //! independent of Screens off, which borrows it when present and gives it back.
 use super::*;
 use crate::modes;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 thread_local! {
  static LEASE:RefCell<Option<vdd::Display>>=const {RefCell::new(None)};
+ /// The desktop when the virtual monitor was last seen on it.
+ static LAST:RefCell<Option<Layout>>=const {RefCell::new(None)};
+ /// When to look at the desktop again, and when the monitor was last put back.
+ static DUE:Cell<Option<Instant>>=const {Cell::new(None)};
+ /// First correction of the size within a minute, and how many so far.
+ static RESIZED:Cell<Option<(Instant,u32)>>=const {Cell::new(None)};
+ static PUT_BACK:Cell<Option<Instant>>=const {Cell::new(None)};
 }
 pub(super) fn take() -> Option<vdd::Display> {
     LEASE.with(|l| l.take()).filter(|d| d.alive())
@@ -43,15 +52,101 @@ fn contains(all: &Layout, part: &Layout) -> bool {
     let all = all.signature();
     part.signature().iter().all(|s| all.contains(s))
 }
-pub(super) unsafe fn on() -> bool {
+/// The driver connection can outlive the monitor's place on the desktop: Parsec puts
+/// back an older layout when a client leaves.
+pub(super) unsafe fn attached() -> bool {
+    present() && Layout::read().is_some_and(|l| l.paths.iter().any(|p| parsec(p)))
+}
+/// Other programs change the desktop in several steps, so look a little later.
+pub(super) fn look_soon() {
     if present() {
+        DUE.set(Some(Instant::now() + Duration::from_secs(2)));
+    }
+}
+/// Put the monitor back if something else took it off the desktop. When that happens
+/// again right away somebody means it, so it is turned off for good.
+pub(super) unsafe fn watch() {
+    if DUE.get().is_none_or(|d| Instant::now() < d) {
+        return;
+    }
+    DUE.set(None);
+    if !present() {
+        return;
+    }
+    if attached() {
+        let Some(l) = Layout::read() else { return };
+        if chosen_size(&l) {
+            LAST.with(|x| x.replace(Some(l)));
+        } else {
+            keep_size(&l);
+        }
+        return;
+    }
+    let again = PUT_BACK
+        .get()
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+    if !again {
+        record("Something else took the virtual monitor off the desktop, putting it back");
+        PUT_BACK.set(Some(Instant::now()));
+        if on() {
+            capture::again();
+            notify(Notice::VirtualBack);
+            return;
+        }
+    }
+    record("Virtual monitor was taken off again, leaving it off");
+    off();
+    notify(Notice::VirtualGone);
+}
+/// Parsec can resize the monitor to suit the client. The size picked in the tray wins,
+/// but after three corrections in a minute the other program gets its way.
+unsafe fn keep_size(l: &Layout) {
+    let (first, count) = RESIZED
+        .get()
+        .filter(|(t, _)| t.elapsed() < Duration::from_secs(60))
+        .unwrap_or((Instant::now(), 0));
+    if count >= 3 {
+        if count == 3 {
+            record("The size keeps changing, leaving it alone");
+        }
+        RESIZED.set(Some((first, 4)));
+        return;
+    }
+    RESIZED.set(Some((first, count + 1)));
+    let real = physical(l);
+    let ok = put_back(&real)
+        || compat::extend(&real, modes::pick(&compat::offered(l), modes::preference()));
+    record(&format!(
+        "Another program resized the virtual monitor, size put back={ok}"
+    ));
+}
+/// Whether the virtual monitor has the size picked in the tray, or the nearest offered.
+unsafe fn chosen_size(l: &Layout) -> bool {
+    modes::pick(&compat::offered(l), modes::preference()).is_none_or(|m| compat::showing(l, m))
+}
+/// The same place and size as before, if the real screens did not change.
+unsafe fn put_back(old: &Layout) -> bool {
+    LAST.with(|l| {
+        l.borrow().as_ref().is_some_and(|l| {
+            physical(l).signature() == old.signature()
+                && l.apply(SDC_VALIDATE)
+                && l.apply(SDC_APPLY)
+        })
+    })
+}
+pub(super) unsafe fn on() -> bool {
+    if attached() {
         return true;
     }
     let Some(old) = Layout::read() else {
         return false;
     };
     let old = physical(&old);
-    let Some(lease) = vdd::Display::connect() else {
+    let kept = take();
+    if kept.is_some() {
+        put_back(&old);
+    }
+    let Some(lease) = kept.or_else(vdd::Display::connect) else {
         record("Virtual monitor could not be created");
         return false;
     };
@@ -65,9 +160,10 @@ pub(super) unsafe fn on() -> bool {
             continue;
         }
         let goal = modes::pick(&compat::offered(&l), modes::preference());
-        if goal.is_none_or(|m| compat::showing(&l, m)) && contains(&l, &old) {
+        if chosen_size(&l) && contains(&l, &old) {
             record(&format!("Virtual monitor added {:?}", l.signature()));
             put(lease);
+            LAST.with(|x| x.replace(Some(l)));
             return true;
         }
         if attempt % 5 == 0 {

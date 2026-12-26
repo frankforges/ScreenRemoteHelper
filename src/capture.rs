@@ -314,6 +314,51 @@ pub unsafe fn recall(automatic: bool) {
         record(&format!("Remembered Parsec screen applied, {result:?}"));
     }
 }
+/// The virtual monitor came back to the desktop. Parsec went to another screen when it
+/// left and does not look for it again by itself, although its setting still names it.
+pub unsafe fn again() {
+    let (screens, now) = choices();
+    if screens
+        .iter()
+        .any(|s| Some(s.key) == now && s.path == "virtual")
+    {
+        let result = set(saved().as_deref());
+        record(&format!(
+            "Parsec sent back to the virtual monitor, {result:?}"
+        ));
+    }
+}
+/// Whether the user picked a screen here, so new connections should show it.
+pub fn chosen() -> bool {
+    settings::path(CHOICE).exists()
+}
+/// A client just connected. Parsec shows it the main screen, whatever its setting says,
+/// and only acts when the setting changes. So clear it now and return the value for
+/// `send`, which must wait until the host has noticed.
+pub unsafe fn clear() -> Option<String> {
+    let (screens, now) = choices();
+    if !screens.iter().any(|s| Some(s.key) == now && !s.main) {
+        return None;
+    }
+    let id = saved()?;
+    let result = set(None);
+    record(&format!(
+        "Client connected, Parsec screen cleared, {result:?}"
+    ));
+    Some(id)
+}
+pub unsafe fn send(id: &str) {
+    if saved().is_some() {
+        return; // Somebody picked a screen meanwhile.
+    }
+    let known = outputs().iter().any(|o| o.1 == id);
+    if known {
+        let result = set(Some(id));
+        record(&format!("Chosen Parsec screen sent, {result:?}"));
+    } else {
+        recall(true);
+    }
+}
 /// The user picked a screen in the menu. The Windows main screen never changes.
 pub unsafe fn choose(key: Option<privacy::Key>) {
     let id = key.map(|k| id_of(k));
@@ -429,6 +474,16 @@ mod tests {
         assert!(!filled.contains(','.to_string().repeat(2).as_str()) && !filled.contains(",}"));
         for bad in ["", "[", "{\"host_output\": {\"value\": \"1", "\"open"] {
             assert_eq!(with_value(bad, Some("1-2")), None);
+        }
+    }
+    #[test]
+    #[ignore = "clears the Parsec screen and sends it again, as after a connection"]
+    fn live_reconnect() {
+        unsafe {
+            let id = clear().expect("choose a screen that is not the main one first");
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            send(&id);
+            assert_eq!(saved(), Some(id));
         }
     }
     #[test]
