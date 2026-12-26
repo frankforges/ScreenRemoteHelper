@@ -1,0 +1,37 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write # only used by the release step, on a version tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Test and build
+        run: .\build.ps1
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "Tag $env:TAG does not match version $version" }
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target\release\ScreenRemoteHelper.exe, LICENSE, THIRD-PARTY-NOTICES.md out
+          $hash = (Get-FileHash out\ScreenRemoteHelper.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ScreenRemoteHelper.exe" | Set-Content out\SHA256SUMS.txt
+          $extra = @()
+          if ($version -like '0.*') { $extra += '--prerelease' }
+          gh release create $env:TAG (Get-ChildItem out).FullName --repo $env:GITHUB_REPOSITORY --title "ScreenRemoteHelper $version" --generate-notes @extra
+          if ($LASTEXITCODE) { throw 'Release failed' }

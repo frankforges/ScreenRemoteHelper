@@ -1,0 +1,46 @@
+# Design
+
+## Why it works this way
+
+- **Not monitor standby.** Remote input wakes monitors from standby, and on one test laptop that also locked the session. The app never sends power or lock commands.
+- **A virtual monitor instead of only a curtain.** A curtain excluded from capture hides the screens but leaves them powered. Removing a laptop panel from the desktop turns it off. The curtain remains as the fallback.
+- **External monitors stay connected.** On a test laptop with a Thunderbolt dock, disconnecting the external monitor made the dock re-enumerate it every 25 to 40 seconds, and Parsec's capture reset each time. A black picture avoids that. DDC/CI brightness 0 then saves some power. DDC/CI power commands were accepted by that monitor but did nothing.
+
+## Threads
+
+- `src/main.rs`: tray, menu, dialogs and local log. It never changes displays.
+- `src/engine.rs`: one thread for every display change, its timers and display events. The tray posts commands and reads a published status. A restore request raises a flag that stops a running activation. DPI awareness and power requests are per thread, so both are set here.
+- `src/hotkeys.rs`: shortcuts, on a thread that never opens a menu or dialog, because those message loops swallow thread hotkeys. No mode starts unless F9 is registered.
+- `src/brightness.rs`: DDC/CI brightness. Originals are saved to disk before the first write and retried at the next start or restore.
+- `src/vdd.rs`: holds a virtual monitor of the Parsec adapter. A thread keeps the heartbeat, and dropping the value removes the monitor.
+- `src/report.rs`: the report window and its upload, each on its own thread.
+
+## Display code
+
+- `src/privacy.rs` reads, applies and restores Windows display paths, and owns the curtain. No mode saves a dark layout on purpose.
+- `src/compat.rs` holds the policies: Adaptive (Screens off and Auto), Black and Virtual. The virtual monitor becomes the main screen at the origin, with black outputs in a strip to its right. Miracast and other indirect outputs are excluded. On a desktop, two dropouts of a disconnected monitor within 90 seconds, not counting the first 12, switch it to a black picture.
+- `src/extra.rs` holds the virtual monitor the user adds beside the real screens. A session borrows it and gives it back. One created by Parsec or another app is used but never removed. If it disappears during a session, the app creates its own, and Restore leaves only the physical screens.
+- Windows cannot identify a monitor that is gone, so the physical-only layout is computed when a session starts.
+- Windows remembers the last layout used with a virtual monitor, even a temporary one. Before removing its monitor, the app saves a normal extended layout, so that one added later by Parsec does not turn the panel off.
+
+## Resolution and refresh rate
+
+`src/modes.rs` holds the menu, the driver's preset modes and the custom ones under `HKLM\SOFTWARE\Parsec\vdd`. Only the `--add-mode` helper writes there, after a Windows permission prompt, and it accepts only values from the menu. The driver reads custom modes when a monitor connects, so a new rate reconnects it. Parsec appears to rewrite some of the five slots itself, so the menu checks them every time.
+
+The saved choice is applied when a session starts or the user changes it, never to fight a change Parsec makes during a session.
+
+Choosing the screen Parsec shows moves the Windows main screen. Parsec's own setting has an undocumented format and needs a restart, and this project does not modify Parsec files.
+
+## Auto
+
+`src/auto.rs` reads only new lines of Parsec's host log. Peer IDs stay in memory. Overlapping peers are tracked separately, and a five-second grace period covers quick reconnects. Missing logs or FPS alone never cause a restore. Auto never takes over a manual session.
+
+Two capture losses within 45 seconds, after the first 12, cause one attempt per session to cover the remaining outputs. "Stable" needs three positive FPS reports, one within the last 12 seconds.
+
+## Reports
+
+`src/report.rs` posts JSON to a Cloudflare Worker, which keeps reports in a private database for 90 days. The Worker has no key for this route, because anything in a public app is public. It limits size and reports per day. The app replaces the user name, PC name and the folder after `\Users\`, and the Worker cleans the text again.
+
+## Known limits
+
+Parsec's log is not a supported interface. Mirrored layouts, HDR, rotated screens, other vendors' virtual adapters and monitors connected after startup need more testing. Nothing recovers the layout after a crash except Windows itself, Win+P, or starting the app again for brightness.
